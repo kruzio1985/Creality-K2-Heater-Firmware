@@ -181,6 +181,24 @@ klipper/k2_chamber_shell.cfg  wariant gcode_shell_command
 docs/                     PDF PL / EN, źródła HTML, schematy, zrzut panelu
 ```
 
+## Licencja / License
+
+**Użycie prywatne — dozwolone.** Możesz używać, kopiować, modyfikować i udostępniać projekt
+(firmware, dokumentację, schematy) do celów prywatnych, hobbystycznych i edukacyjnych —
+z podaniem autora (kruzio1985) i linku do tego repozytorium oraz z zachowaniem informacji
+o licencji.
+
+**Użycie komercyjne — ZABRONIONE.** Sprzedaż, produkcja i sprzedaż urządzeń, użycie w firmie,
+świadczenie usługi lub czerpanie zysku wymaga uprzedniej pisemnej zgody autora.
+Modyfikacje (utwory zależne) mogą być rozpowszechniane tylko na tych samych zasadach.
+
+Pełny tekst: [LICENSE](LICENSE).
+
+*Private, personal, hobby and educational use is allowed (attribution + keep this notice).
+**Commercial use is prohibited** without the author's prior written permission.
+The project is provided „AS IS" — the device switches a 12 V PTC heater at 10–11 A;
+use at your own risk.*
+
 ---
 
 ## English summary

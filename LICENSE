@@ -1,0 +1,47 @@
+K2-Komora-Heater / Creality-K2-Heater-Firmware
+Copyright (c) 2026 kruzio1985
+https://github.com/kruzio1985/Creality-K2-Heater-Firmware
+
+LICENCJA NIEWYŁĄCZNA — UŻYCIE NIEKOMERCYJNE
+NON-EXCLUSIVE LICENSE — NON-COMMERCIAL USE
+
+PL
+---
+Niniejszym udziela się bezpłatnego, niewyłącznego prawa do używania, kopiowania,
+modyfikowania i rozpowszechniania niniejszego projektu (firmware, dokumentacja,
+schematy, pliki druku) WYŁĄCZNIE w celach prywatnych, osobistych, hobbystycznych
+i edukacyjnych, pod następującymi warunkami:
+
+1. Podanie autora (kruzio1985) i linku do oryginalnego repozytorium.
+2. Zachowanie niniejszej informacji o licencji w kopiach i przeróbkach.
+3. UŻYCIE KOMERCYJNE JEST ZABRONIONE — sprzedaż, produkcja i sprzedaż gotowych
+   urządzeń, udostępnianie jako usługa, użycie w firmie lub do zarobku wymaga
+   uprzedniej pisemnej zgody autora.
+4. Utwory zależne (modyfikacje) mogą być rozpowszechniane wyłącznie na tej samej
+   zasadzie (niekomercyjnie, z podaniem autora).
+
+EN
+---
+Permission is hereby granted, free of charge, to use, copy, modify and distribute
+this project (firmware, documentation, schematics, print files) FOR PRIVATE,
+PERSONAL, HOBBY AND EDUCATIONAL NON-COMMERCIAL PURPOSES ONLY, subject to:
+
+1. Attribution to the author (kruzio1985) and a link to the original repository.
+2. This license notice must be kept in all copies and derivative works.
+3. COMMERCIAL USE IS PROHIBITED — selling, manufacturing and selling devices,
+   offering it as a service, or using it in a business or for profit requires the
+   author's prior written permission.
+4. Derivative works (modifications) may be distributed only under the same terms
+   (non-commercial, with attribution).
+
+WYŁĄCZENIE ODPOWIEDZIALNOŚCI / DISCLAIMER
+------------------------------------------
+Projekt dostarczany jest „TAK JAK JEST", bez jakiejkolwiek gwarancji. Urządzenie
+steruje grzałką PTC zasilaną z 12 V o dużym prądzie (10–11 A) — montaż, uruchomienie
+i użytkowanie odbywa się na wyłączne ryzyko użytkownika. Autor nie ponosi
+odpowiedzialności za uszkodzenia sprzętu, mienia, obrażenia ani utratę danych.
+
+THE SOFTWARE / DESIGN IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. The device
+switches a 12 V PTC heater drawing 10–11 A — assembly, commissioning and use are
+entirely at the user's own risk. The author is not liable for any damage to hardware,
+property, injury or data loss.
