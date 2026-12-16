@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><title>K2-Komora-Heater — instrukcja budowy i montażu</title>
+<style>
+@page{size:A4;margin:14mm 13mm}
+*{box-sizing:border-box}
+body{font-family:'Segoe UI',Arial,sans-serif;color:#16202c;margin:0;font-size:9.6pt;line-height:1.42}
+h1{font-size:19pt;margin:0 0 1mm;color:#132a47}
+h2{font-size:12.5pt;margin:6mm 0 2mm;padding-bottom:1mm;border-bottom:2px solid #2f6fd6;color:#1b2b45;page-break-after:avoid}
+h3{font-size:10.3pt;margin:3.5mm 0 1mm;color:#2f6fd6;page-break-after:avoid}
+.sub{color:#5a6474;font-size:9pt;margin-bottom:3mm}
+table{width:100%;border-collapse:collapse;font-size:8.5pt;margin:2mm 0 3mm;page-break-inside:avoid}
+th,td{border:1px solid #b9c3d1;padding:1.5mm 2mm;text-align:left;vertical-align:top}
+th{background:#e8eef8;font-weight:600}
+tr:nth-child(even) td{background:#f7f9fc}
+.mono{font-family:Consolas,monospace;font-size:8.2pt}
+.warn{background:#fff4e5;border-left:4px solid #e08b00;padding:2mm 3mm;margin:2mm 0;page-break-inside:avoid}
+.crit{background:#fdeaea;border-left:4px solid #cc2222;padding:2mm 3mm;margin:2mm 0;page-break-inside:avoid}
+.ok{background:#e9f7ef;border-left:4px solid #2e9e5b;padding:2mm 3mm;margin:2mm 0;page-break-inside:avoid}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:5mm}
+.pagebreak{page-break-before:always}
+ul,ol{margin:1mm 0 2mm 5mm;padding:0}
+li{margin-bottom:0.8mm}
+pre{background:#f3f5f9;border:1px solid #d5dce6;border-radius:3px;padding:2mm 3mm;font-family:Consolas,monospace;font-size:8pt;overflow:hidden;white-space:pre-wrap;margin:1.5mm 0 3mm}
+</style></head><body>
+
+<h1>K2-Komora-Heater</h1>
+<div class="sub">Sterownik grzałki komory dla Creality K2 · ESP32-C3 Mini (CH340) · firmware 1.0.0 · instrukcja budowy i montażu — wersja polska</div>
+
+<h2>1. Opis</h2>
+<p>Niezależny sterownik podgrzewający komorę drukarki K2 do druku ABS / ASA (docelowo 45–55 °C).
+Regulacja PID z wyjściem czasowo-proporcjonalnym (okno 2 s), dmuchawa PWM 25 kHz z wybiegiem
+chłodzącym, dwa czujniki DS18B20 + KAmodTEM (MCP9801), pomiar prądu i napięcia (INA226, INA219),
+pasek WS2812B, panel WWW (PL/EN), REST API, MQTT / Home Assistant, makra Klippera i odczyt Moonrakera.</p>
+
+<h2>2. Wykaz elementów</h2>
+<table>
+<tr><th style="width:30%">Element</th><th>Opis</th></tr>
+<tr><td>ESP32-C3 Mini (CH340)</td><td>4 MB flash, USB-C przez mostek CH340 (UART), piny jak w rozdz. 4</td></tr>
+<tr><td>Przetwornica Mini560</td><td>12 V → 5 V, zasilanie ESP32</td></tr>
+<tr><td>Moduł MOSFET grzałki</td><td>LR7843 (30 V, Rds(on) ~5 mΩ) — zaciski + / − / LOAD, sterowanie GND / PWM</td></tr>
+<tr><td>Moduł MOSFET dmuchawy</td><td>HW-517 (PWM) — j.w., 2-przewodowa dmuchawa 5015</td></tr>
+<tr><td>Grzałka PTC</td><td>12 V, 3 elementy ceramiczne, 89 × 25 × 14,5 mm, samoregulacja ~68 °C, 58–80 W realnie</td></tr>
+<tr><td>Dmuchawa 5015</td><td>12 V, 2 przewody, ~0,35 A + dioda 1N5822 równolegle</td></tr>
+<tr><td>KAmodTEM (MCP9801)</td><td>I²C 0x48, ALERT → GPIO3, zasilanie 3,3 V</td></tr>
+<tr><td>DS18B20 × 2</td><td>jedna w komorze grzałki (GPIO10), jedna na zewnątrz (GPIO6)</td></tr>
+<tr><td>Moduł OneWire × 2</td><td>małe płytki z rezystorem 4,7 kΩ (pull-up osobno dla każdej magistrali)</td></tr>
+<tr><td>INA226 (0x40)</td><td>pomiar prądu grzałki i napięcia zasilacza — wbudowany bocznik R002 = 2 mΩ (zakres ±41 A)</td></tr>
+<tr><td>INA219 (0x41, A0=VS)</td><td>pomiar prądu i napięcia dmuchawy — wbudowany bocznik 0,1 Ω (zakres ±3,2 A)</td></tr>
+<tr><td>Bezpiecznik 20 mm szklany</td><td>15 A zwłoczny, wkręcany w oprawkę — w dobudówce</td></tr>
+<tr><td>Bezpiecznik termiczny</td><td>w szeregu przed grzałką, w obudowie głównej (kanał grzałki)</td></tr>
+<tr><td>KSD9700 80 °C (NC)</td><td>w szeregu w linii bramki MOSFET grzałki (nie w torze 10 A!)</td></tr>
+<tr><td>WAGO / złączki</td><td>rozdział +12 V (dobudówka) i połączenia przewodów 2 mm²</td></tr>
+<tr><td>WS2812B × 4</td><td>pasek LED, DIN przez 330 Ω, zasilanie 3V3</td></tr>
+<tr><td>Rezystory</td><td>330 Ω (bramki), 10 kΩ (ściąganie PWM do GND), 4,7 kΩ (pull-up OneWire na modułach)</td></tr>
+<tr><td>Przewody</td><td>2 mm² grzałka (i masa mocy), 0,5 mm² dmuchawa, 0,25 mm² sygnały i czujniki</td></tr>
+<tr><td>Zasilacz</td><td>12 V DC, min. 20 A (grzałka 10–11 A + dmuchawa + zapas)</td></tr>
+</table>
+
+<h2>3. Obudowy</h2>
+<h3>3.1. Obudowa główna (druk ASA/ABS)</h3>
+<p>Dwa przedziały w jednej bryle (pliki STL dostępne na 3Dmodelworld):</p>
+<table>
+<tr><th style="width:26%">Przedział</th><th>Co się w nim znajduje</th></tr>
+<tr><td><b>Komora nagrzewnicy</b> (przód)</td><td>dmuchawa 5015 (wlot Ø44 w pokrywie), grzałka PTC wsuwana w uchwyt (lico perforowane w strumieniu, wylot 91 × 28), <b>bezpiecznik termiczny w szeregu przed grzałką</b> (w kanale, dociśnięty lub w strumieniu za grzałką — patrz rozdz. 6)</td></tr>
+<tr><td><b>Komora elektroniki</b> (tył)</td><td>ESP32-C3 Mini, 2 × moduł OneWire z rezystorem, przetwornica Mini560, moduł MOSFET grzałki (LR7843), złącza WAGO / kostki połączeniowe, dioda 1N5822, pasek LED</td></tr>
+<tr><td><b>Kieszeń boczna (wolna)</b></td><td><b>moduł MOSFET dmuchawy (HW-517)</b> — obok dmuchawy, po prawej stronie, w wolnej kieszeni obudowy głównej</td></tr>
+</table>
+
+<h3>3.2. Dobudówka (PETG) — montowana na górze obudowy głównej</h3>
+<table>
+<tr><th style="width:26%">Element</th><th>Opis</th></tr>
+<tr><td><b>KAmodTEM</b></td><td>własna, wydzielona komora czujnika z <b>wymianą powietrza z komorą drukarki</b> (szczeliny). Czujnik sterujący — mierzy powietrze komory K2</td></tr>
+<tr><td><b>INA226</b></td><td>0x40 — w linii +12 V grzałki (bocznik R002)</td></tr>
+<tr><td><b>INA219</b></td><td>0x41 — w linii +12 V dmuchawy (bocznik wbudowany)</td></tr>
+<tr><td><b>Bezpiecznik</b></td><td>20 mm szklany 15 A zwłoczny w wkręcanej oprawce (dostęp od góry)</td></tr>
+<tr><td><b>WAGO</b></td><td>rozdział +12 V na: grzałkę (przez INA226), dmuchawę (przez INA219), Mini560</td></tr>
+</table>
+
+<h2>4. Podłączenie ESP32-C3 Mini</h2>
+<table>
+<tr><th style="width:12%">GPIO</th><th style="width:30%">Funkcja</th><th>Połączenie</th></tr>
+<tr><td class="mono">GPIO0</td><td>PWM grzałki (1000 Hz, okno 2 s)</td><td>330 Ω → KSD9700 → <span class="mono">PWM</span> modułu grzałki; 10 kΩ z <span class="mono">PWM</span> do GND</td></tr>
+<tr><td class="mono">GPIO1</td><td>PWM dmuchawy (25 kHz)</td><td>330 Ω (opcjonalnie) → <span class="mono">PWM</span> modułu dmuchawy; 10 kΩ do GND</td></tr>
+<tr><td class="mono">GPIO3</td><td>AL — ALERT z KAmodTEM</td><td>przewód brązowy (active LOW, pull-up wewn.)</td></tr>
+<tr><td class="mono">GPIO4</td><td>I²C SDA</td><td>KAmodTEM (niebieski) + INA226 + INA219</td></tr>
+<tr><td class="mono">GPIO5</td><td>I²C SCL</td><td>KAmodTEM (zielony) + INA226 + INA219</td></tr>
+<tr><td class="mono">GPIO6</td><td>OneWire — czujnik zewnętrzny</td><td>DS18B20 + moduł OneWire (4,7 kΩ do 3V3)</td></tr>
+<tr><td class="mono">GPIO10</td><td>OneWire — czujnik komory grzałki</td><td>DS18B20 + moduł OneWire (4,7 kΩ do 3V3)</td></tr>
+<tr><td class="mono">GPIO7</td><td>WS2812B DIN</td><td>330 Ω → pasek LED</td></tr>
+<tr><td class="mono">5V</td><td>zasilanie</td><td>wyjście Mini560 (5 V)</td></tr>
+<tr><td class="mono">3V3</td><td>zasilanie czujników</td><td>KAmodTEM VCC, oba DS18B20, oba moduły OneWire, INA226, INA219, pasek LED</td></tr>
+<tr><td class="mono">GND</td><td>masa wspólna</td><td>Mini560, oba moduły MOSFET, wszystkie czujniki i moduły INA</td></tr>
+<tr><td class="mono">2 / 8 / 9</td><td colspan="2"><b>NIE UŻYWAĆ</b> — piny strappingowe</td></tr>
+</table>
+
+<h3>4.1. Kolory przewodów KAmodTEM (5 żył)</h3>
+<table>
+<tr><th style="width:22%">Kolor</th><th style="width:24%">Sygnał</th><th>Pin ESP32-C3</th></tr>
+<tr><td><b>biały</b></td><td>GND</td><td>GND</td></tr>
+<tr><td><b>czerwony</b></td><td>3,3 V</td><td>3V3 (moduł działa 2,7–5,5 V — zasilamy z 3,3 V, nie z 5 V)</td></tr>
+<tr><td><b>zielony</b></td><td>SCL</td><td>GPIO5</td></tr>
+<tr><td><b>niebieski</b></td><td>SDA</td><td>GPIO4</td></tr>
+<tr><td><b>brązowy</b></td><td>AL (ALERT)</td><td>GPIO3</td></tr>
+</table>
+<p>Skręcenie: SDA + SCL w jedną parę, 3V3 + GND w drugą. Przewód max ~1 m, z dala od przewodu grzałki.</p>
+
+<h3>4.2. I²C — adresy</h3>
+<table>
+<tr><th>Układ</th><th>Adres</th><th>Uwagi</th></tr>
+<tr><td>MCP9801 (KAmodTEM)</td><td class="mono">0x48</td><td>A0–A2 do GND; firmware wykrywa 0x48–0x4F</td></tr>
+<tr><td>INA226</td><td class="mono">0x40</td><td>A0, A1 do GND (fabrycznie)</td></tr>
+<tr><td>INA219</td><td class="mono">0x41</td><td>przenieś zworkę A0 z GND na VS (3V3), A1 zostaje GND</td></tr>
+</table>
+
+<h2>5. Tor zasilania 12 V i sygnały</h2>
+<pre>
++12 V (zasilacz 20 A) ──► [bezpiecznik 20 mm 15 A zwł. — dobudówka] ──► WAGO (dobudówka)
+   │
+   ├─► grzałka:  WAGO → [INA226 IN+] → [INA226 IN−] → [bezpiecznik termiczny] → grzałka (+)
+   │             grzałka (−) → LOAD modułu grzałki      moduł − → GND zasilacza (2 mm²)
+   │             WAGO → 0,3 mm² → moduł + (tylko mostek, prąd ~0 A)
+   │
+   ├─► dmuchawa: WAGO → [INA219 IN+] → [INA219 IN−] → wentylator (+)   [0,5 mm²]
+   │             wentylator (−) → LOAD modułu dmuchawy   moduł − → GND
+   │             dioda 1N5822 równolegle do wentylatora (katoda na +12 V)
+   │
+   └─► Mini560 IN+ (12 V) → OUT+ (5 V) → ESP32 pin 5V ;  GND wspólny
+
+Sterowanie grzałką:  GPIO0 → 330 Ω → KSD9700 80 °C → PWM modułu ;  10 kΩ PWM–GND ;  GND modułu – GND ESP
+Sterowanie dmuchawą: GPIO1 → 330 Ω (opcj.) → PWM modułu          ;  10 kΩ PWM–GND ;  GND modułu – GND ESP
+</pre>
+<div class="warn"><b>KSD9700 w bramce, nie w torze prądowym.</b> Styki KSD mają cienkie wyprowadzenia — przenoszą
+tylko prąd bramki (µA). Zadziałanie przy 80 °C rozwiera sygnał PWM i MOSFET grzałki zamyka się sprzętowo,
+bez udziału ESP. KSD zamontować na ściance obudowy grzałki (przy wylocie), dociśnięty.</div>
+<div class="crit"><b>Bezpiecznik termiczny</b> (1-zdatny) jest w szeregu przed grzałką — montowany w obudowie głównej
+w kanale grzałki. Otwiera obwód nieodwracalnie przy przegrzaniu (np. zatkany kanał / zanik nadmuchu).
+Dim od temperatury: 100–125 °C. Test tylko omomierzem (ma piszczeć) — nie testować cieplnie.</div>
+
+<h2>6. Rozmieszczenie czujników</h2>
+<table>
+<tr><th style="width:26%">Czujnik</th><th style="width:18%">Miejsce</th><th>Rola</th></tr>
+<tr><td><b>KAmodTEM (MCP9801)</b></td><td>dobudówka — wydzielona komora z wymianą powietrza z komorą drukarki</td><td><b>sterujący</b> — temperatura komory</td></tr>
+<tr><td><b>DS18B20 #1</b> (GPIO10)</td><td>obudowa główna — wnętrze komory grzałki (za grzałką, nie dotyka metalu)</td><td>limit 70 °C, redukcja mocy >66 °C, kontrola przepływu</td></tr>
+<tr><td><b>DS18B20 #2</b> (GPIO6)</td><td>na zewnątrz (otoczenie)</td><td>tylko odczyt („Obudowa 2 / zewn.”)</td></tr>
+</table>
+
+<h2>7. Montaż krok po kroku</h2>
+<ol>
+<li><b>Wydrukuj obudowy.</b> Obudowa główna + kieszeń na MOSFET dmuchawy: ASA/ABS (strefa do ~70 °C). Dobudówka: PETG.</li>
+<li><b>Zamontuj komorę nagrzewnicy:</b> wsuń grzałkę w uchwyt (lico perforowane w strumieniu), wstaw dmuchawę (otwór Ø44), poprowadź przewody przez otwór Ø12 z dławikiem.</li>
+<li><b>Bezpiecznik termiczny:</b> wlutuj/zaciśnij w szereg przewodu „+” grzałki w obudowie głównej. Końcówek nie lutuj bliżej niż 3 cm od korpusu (ciepło lutownicy).</li>
+<li><b>Komora elektroniki:</b> przykrzyj ESP32-C3 Mini, oba moduły OneWire (każdy z rezystorem 4,7 kΩ do 3V3), Mini560, moduł grzałki (LR7843). Moduł dmuchawy (HW-517) umieść w kieszeni bocznej po prawej stronie dmuchawy.</li>
+<li><b>Dobudówka</b> (na górze): wkręć oprawkę + bezpiecznik 15 A, WAGO, INA226, INA219, KAmodTEM w oddzielnej kieszeni z otworami na powietrze.</li>
+<li><b>Przewody 12 V:</b> 2 mm² dla toru grzałki (WAGO → INA226 → termik → grzałka; grzałka − → LOAD; moduł − → GND), 0,5 mm² dla dmuchawy, 0,25 mm² dla sygnałów. Sygnały I²C/OneWire prowadź oddzielnie od przewodu grzałki (min. 2–3 cm).</li>
+<li><b>Bramka:</b> GPIO0 → 330 Ω → KSD9700 (na ściance obudowy grzałki) → PWM modułu; 10 kΩ z PWM do GND przy module. Dmuchawa: GPIO1 → 330 Ω → PWM; 10 kΩ do GND.</li>
+<li><b>Zasilanie:</b> Mini560 z WAGO (12 V) → 5 V na ESP. Masy: zasilacz, moduły, ESP, czujniki — wspólny punkt.</li>
+<li><b>Pierwsze wgranie</b> po USB (COM): <span class="mono">pio run -e esp32c3mini -t upload</span> (płyta CH340) lub <span class="mono">-e esp32c3</span> (Super Mini z USB-CDC). Kolejne — OTA.</li>
+<li><b>Konfiguracja WiFi:</b> pierwszy start bez zapisanej sieci → AP <b>K2-Komora</b> (hasło <b>k2heater</b>); wejdź na <span class="mono">http://192.168.4.1</span> → Sieć → wpisz SSID/hasło (2,4 GHz), opcjonalnie stały IP, MQTT, host Moonrakera; Zapisz i restart.</li>
+<li><b>Testy:</b> czujniki w Diagnostyce (KAmodTEM OK, DS18B20 OK, INA219 OK), PWM dmuchawy (255/180/80/0), dopiero potem podłącz grzałkę przez bezpiecznik i sprawdź prąd (INA226).</li>
+</ol>
+
+<h2>8. Funkcje firmware</h2>
+<table>
+<tr><th style="width:24%">Funkcja</th><th>Opis</th></tr>
+<tr><td>Regulacja</td><td>PID (Kp 6,0 / Ki 0,08 / Kd 40), okno 2 s, rampa 1,5 °C/min, martwa strefa 0,3 °C, limit mocy</td></tr>
+<tr><td>Profile</td><td>PLA 28 °C (OFF), PETG 33 °C (OFF), ABS 50 °C, ASA 52 °C + 6 własnych (NVS): nastawa, moc, dmuchawa min/max, wybieg, czas nagrzewania, limit safety</td></tr>
+<tr><td>Dmuchawa</td><td>pre-run 3 s, nawiew przy grzaniu (min. 100), wybieg 90 s (profil), 100 % przy alarmie</td></tr>
+<tr><td>Zabezpieczenia</td><td>≥60 °C, rozjazd 5 °C, brak wzrostu 10 min, ALERT sprzętowy, brak nawiewu, zbyt szybki wzrost, wzrost po wyłączeniu, błąd prądu grzałki, zapadnięcie napięcia, za gorąca komora grzałki, brak przepływu</td></tr>
+<tr><td>WWW (PL/EN)</td><td>Pulpit, Sterowanie, Logi, Pomiary, Sieć, Diagnostyka; motyw jasny/ciemny; odświeżanie 2 s</td></tr>
+<tr><td>API / MQTT / Klipper</td><td>REST `/api/status`, `/api/set`, `/api/heater`, `/api/fan`, `/api/preset`, `/api/profile`, `/api/log`, `/api/diag`; MQTT discovery HA; moduł `k2_chamber.py`: CHAMBER_ON/OFF/SET/PRESET/WAIT/STATUS, M141/M191</td></tr>
+<tr><td>Moonraker</td><td>odczyt stanu druku, temperatur dyszy/stołu, postępu, materiału (filament_rack); opcjonalne auto ON/OFF</td></tr>
+<tr><td>OTA</td><td>ArduinoOTA (port 3232, hasło <span class="mono">k2chamber</span> — zmień) + rollback programowy po 3 nieudanych startach</td></tr>
+<tr><td>LED</td><td>1 niebieska &lt;30 °C, 1/2/3 zielone 30–39/40–47/48–55, 4 pomarańczowe 56–59, 4 migające czerwone — alarm</td></tr>
+</table>
+
+<div class="warn"><b>Ograniczenia:</b> grzałka PTC 12 V realnie 58–80 W — komora osiąga zwykle 45–50 °C (z dogrzewaniem od stołu 52–55 °C).
+Nastawa 60 °C jest nieosiągalna — firmware wykrywa i pokazuje realny limit grzałki.</div>
+<div class="crit"><b>Bezpieczeństwo:</b> zasilacz min. 20 A; przewody grzałki 2 mm²; bezpiecznik 15 A. Prace przy 12 V tylko po odłączeniu zasilania.
+Nie mostkuj żadnego zabezpieczenia. Grzałka sterowana jest kluczem dolnym — po podaniu 12 V na grzałce może być napięcie także przy wyłączonym PWM.</div>
+
+<div class="sub" style="margin-top:6mm">K2-Komora-Heater · firmware 1.0.0 · dokument PL · 2026-12-16</div>
+</body></html>

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>K2-Komora-Heater — Build & Installation Guide</title>
+<style>
+@page{size:A4;margin:14mm 13mm}
+*{box-sizing:border-box}
+body{font-family:'Segoe UI',Arial,sans-serif;color:#16202c;margin:0;font-size:9.6pt;line-height:1.42}
+h1{font-size:19pt;margin:0 0 1mm;color:#132a47}
+h2{font-size:12.5pt;margin:6mm 0 2mm;padding-bottom:1mm;border-bottom:2px solid #2f6fd6;color:#1b2b45;page-break-after:avoid}
+h3{font-size:10.3pt;margin:3.5mm 0 1mm;color:#2f6fd6;page-break-after:avoid}
+.sub{color:#5a6474;font-size:9pt;margin-bottom:3mm}
+table{width:100%;border-collapse:collapse;font-size:8.5pt;margin:2mm 0 3mm;page-break-inside:avoid}
+th,td{border:1px solid #b9c3d1;padding:1.5mm 2mm;text-align:left;vertical-align:top}
+th{background:#e8eef8;font-weight:600}
+tr:nth-child(even) td{background:#f7f9fc}
+.mono{font-family:Consolas,monospace;font-size:8.2pt}
+.warn{background:#fff4e5;border-left:4px solid #e08b00;padding:2mm 3mm;margin:2mm 0;page-break-inside:avoid}
+.crit{background:#fdeaea;border-left:4px solid #cc2222;padding:2mm 3mm;margin:2mm 0;page-break-inside:avoid}
+ul,ol{margin:1mm 0 2mm 5mm;padding:0}
+li{margin-bottom:0.8mm}
+pre{background:#f3f5f9;border:1px solid #d5dce6;border-radius:3px;padding:2mm 3mm;font-family:Consolas,monospace;font-size:8pt;overflow:hidden;white-space:pre-wrap;margin:1.5mm 0 3mm}
+</style></head><body>
+
+<h1>K2-Komora-Heater</h1>
+<div class="sub">Chamber heater controller for the Creality K2 · ESP32-C3 Mini (CH340) · firmware 1.0.0 · build &amp; installation guide — English version</div>
+
+<h2>1. Overview</h2>
+<p>Standalone chamber heater controller for the K2 3D printer (ABS / ASA, target 45–55 °C).
+PID control with time-proportional output (2 s window), 25 kHz PWM blower with post-heating cooldown,
+two DS18B20 sensors + KAmodTEM (MCP9801), current/voltage sensing (INA226, INA219),
+WS2812B LED strip, web panel (PL/EN), REST API, MQTT / Home Assistant, Klipper macros and Moonraker polling.</p>
+
+<h2>2. Bill of materials</h2>
+<table>
+<tr><th style="width:30%">Item</th><th>Description</th></tr>
+<tr><td>ESP32-C3 Mini (CH340)</td><td>4 MB flash, USB-C via CH340 bridge (UART), pins as in section 4</td></tr>
+<tr><td>Mini560 buck converter</td><td>12 V → 5 V, ESP32 supply</td></tr>
+<tr><td>Heater MOSFET module</td><td>LR7843 (30 V, Rds(on) ~5 mΩ) — terminals + / − / LOAD, control GND / PWM</td></tr>
+<tr><td>Fan MOSFET module</td><td>HW-517 (PWM) — same, 2-wire 5015 blower</td></tr>
+<tr><td>PTC heater</td><td>12 V, three ceramic elements, 89 × 25 × 14.5 mm, self-regulating ~68 °C, 58–80 W actual</td></tr>
+<tr><td>5015 blower</td><td>12 V, 2 wires, ~0.35 A + 1N5822 diode in parallel</td></tr>
+<tr><td>KAmodTEM (MCP9801)</td><td>I²C 0x48, ALERT → GPIO3, 3.3 V supply</td></tr>
+<tr><td>DS18B20 × 2</td><td>one inside the heater chamber (GPIO10), one outside (GPIO6)</td></tr>
+<tr><td>OneWire module × 2</td><td>small board with 4.7 kΩ resistor (separate pull-up per bus)</td></tr>
+<tr><td>INA226 (0x40)</td><td>heater current + supply voltage — on-board R002 shunt = 2 mΩ (range ±41 A)</td></tr>
+<tr><td>INA219 (0x41, A0=VS)</td><td>fan current and voltage — built-in 0.1 Ω shunt (range ±3.2 A)</td></tr>
+<tr><td>Fuse 20 mm glass</td><td>15 A slow-blow, screw-in holder — in the annex</td></tr>
+<tr><td>Thermal fuse</td><td>in series before the heater, in the main enclosure (heater duct)</td></tr>
+<tr><td>KSD9700 80 °C (NC)</td><td>in series in the heater MOSFET gate line (NOT in the 10 A power path!)</td></tr>
+<tr><td>WAGO / terminals</td><td>+12 V distribution (annex) and 2 mm² wire joints</td></tr>
+<tr><td>WS2812B × 4</td><td>LED strip, DIN via 330 Ω, 3V3 supply</td></tr>
+<tr><td>Resistors</td><td>330 Ω (gates), 10 kΩ (PWM pull-down to GND), 4.7 kΩ (OneWire pull-ups on the modules)</td></tr>
+<tr><td>Wires</td><td>2 mm² heater (and power ground), 0.5 mm² fan, 0.25 mm² signals and sensors</td></tr>
+<tr><td>Power supply</td><td>12 V DC, min. 20 A (heater 10–11 A + blower + margin)</td></tr>
+</table>
+
+<h2>3. Enclosures</h2>
+<h3>3.1. Main enclosure (printed in ASA/ABS)</h3>
+<p>Two compartments in one body (STL files available on 3Dmodelworld):</p>
+<table>
+<tr><th style="width:26%">Compartment</th><th>Contents</th></tr>
+<tr><td><b>Heater chamber</b> (front)</td><td>5015 blower (Ø44 inlet in the lid), PTC heater sliding into its holder (perforated face in the airflow, outlet 91 × 28), <b>thermal fuse in series before the heater</b> (in the duct)</td></tr>
+<tr><td><b>Electronics chamber</b> (rear)</td><td>ESP32-C3 Mini, 2 × OneWire module with resistor, Mini560 converter, heater MOSFET module (LR7843), WAGO / terminal blocks, 1N5822 diode, LED strip</td></tr>
+<tr><td><b>Side pocket (free)</b></td><td><b>fan MOSFET module (HW-517)</b> — next to the blower, on the right, in the free pocket of the main enclosure</td></tr>
+</table>
+
+<h3>3.2. Annex (PETG) — mounted on top of the main enclosure</h3>
+<table>
+<tr><th style="width:26%">Item</th><th>Description</th></tr>
+<tr><td><b>KAmodTEM</b></td><td>its own separate sensor chamber with <b>air exchange with the printer chamber</b> (slots). Control sensor — reads the K2 chamber air</td></tr>
+<tr><td><b>INA226</b></td><td>0x40 — in the +12 V heater line (R002 shunt)</td></tr>
+<tr><td><b>INA219</b></td><td>0x41 — in the +12 V blower line (built-in shunt)</td></tr>
+<tr><td><b>Fuse</b></td><td>20 mm glass 15 A slow-blow in a screw-in holder (accessible from above)</td></tr>
+<tr><td><b>WAGO</b></td><td>+12 V distribution to: heater (via INA226), blower (via INA219), Mini560</td></tr>
+</table>
+
+<h2>4. ESP32-C3 Mini wiring</h2>
+<table>
+<tr><th style="width:12%">GPIO</th><th style="width:30%">Function</th><th>Connection</th></tr>
+<tr><td class="mono">GPIO0</td><td>Heater PWM (1000 Hz, 2 s window)</td><td>330 Ω → KSD9700 → heater module <span class="mono">PWM</span>; 10 kΩ from <span class="mono">PWM</span> to GND</td></tr>
+<tr><td class="mono">GPIO1</td><td>Fan PWM (25 kHz)</td><td>330 Ω (optional) → fan module <span class="mono">PWM</span>; 10 kΩ to GND</td></tr>
+<tr><td class="mono">GPIO3</td><td>AL — ALERT from KAmodTEM</td><td>brown wire (active LOW, internal pull-up)</td></tr>
+<tr><td class="mono">GPIO4</td><td>I²C SDA</td><td>KAmodTEM (blue) + INA226 + INA219</td></tr>
+<tr><td class="mono">GPIO5</td><td>I²C SCL</td><td>KAmodTEM (green) + INA226 + INA219</td></tr>
+<tr><td class="mono">GPIO6</td><td>OneWire — outside sensor</td><td>DS18B20 + OneWire module (4.7 kΩ to 3V3)</td></tr>
+<tr><td class="mono">GPIO10</td><td>OneWire — heater-chamber sensor</td><td>DS18B20 + OneWire module (4.7 kΩ to 3V3)</td></tr>
+<tr><td class="mono">GPIO7</td><td>WS2812B DIN</td><td>330 Ω → LED strip</td></tr>
+<tr><td class="mono">5V</td><td>power</td><td>Mini560 output (5 V)</td></tr>
+<tr><td class="mono">3V3</td><td>sensor supply</td><td>KAmodTEM VCC, both DS18B20, both OneWire modules, INA226, INA219, LED strip</td></tr>
+<tr><td class="mono">GND</td><td>common ground</td><td>Mini560, both MOSFET modules, all sensors and INA modules</td></tr>
+<tr><td class="mono">2 / 8 / 9</td><td colspan="2"><b>DO NOT USE</b> — strapping pins</td></tr>
+</table>
+
+<h3>4.1. KAmodTEM wire colors (5 wires)</h3>
+<table>
+<tr><th style="width:22%">Color</th><th style="width:24%">Signal</th><th>ESP32-C3 pin</th></tr>
+<tr><td><b>white</b></td><td>GND</td><td>GND</td></tr>
+<tr><td><b>red</b></td><td>3.3 V</td><td>3V3 (module works 2.7–5.5 V — power from 3.3 V, not 5 V)</td></tr>
+<tr><td><b>green</b></td><td>SCL</td><td>GPIO5</td></tr>
+<tr><td><b>blue</b></td><td>SDA</td><td>GPIO4</td></tr>
+<tr><td><b>brown</b></td><td>AL (ALERT)</td><td>GPIO3</td></tr>
+</table>
+<p>Twist SDA + SCL as one pair, 3V3 + GND as the other. Cable max ~1 m, away from the heater wire.</p>
+
+<h3>4.2. I²C addresses</h3>
+<table>
+<tr><th>Device</th><th>Address</th><th>Notes</th></tr>
+<tr><td>MCP9801 (KAmodTEM)</td><td class="mono">0x48</td><td>A0–A2 to GND; firmware detects 0x48–0x4F</td></tr>
+<tr><td>INA226</td><td class="mono">0x40</td><td>A0, A1 to GND (factory)</td></tr>
+<tr><td>INA219</td><td class="mono">0x41</td><td>move the A0 jumper from GND to VS (3V3), A1 stays GND</td></tr>
+</table>
+
+<h2>5. 12 V power path and signals</h2>
+<pre>
++12 V (20 A PSU) ──► [20 mm 15 A slow fuse — annex] ──► WAGO (annex)
+   │
+   ├─► heater:  WAGO → [INA226 IN+] → [INA226 IN−] → [thermal fuse] → heater (+)
+   │             heater (−) → LOAD of heater module     module − → PSU GND (2 mm²)
+   │             WAGO → 0.3 mm² → module + (bridge only, ~0 A)
+   │
+   ├─► blower:  WAGO → [INA219 IN+] → [INA219 IN−] → fan (+)   [0.5 mm²]
+   │             fan (−) → LOAD of fan module   module − → GND
+   │             1N5822 diode across the fan (cathode to +12 V)
+   │
+   └─► Mini560 IN+ (12 V) → OUT+ (5 V) → ESP32 5V pin ;  common GND
+
+Heater control: GPIO0 → 330 Ω → KSD9700 80 °C → module PWM ;  10 kΩ PWM–GND ;  module GND – ESP GND
+Fan control:    GPIO1 → 330 Ω (opt.) → module PWM          ;  10 kΩ PWM–GND ;  module GND – ESP GND
+</pre>
+<div class="warn"><b>KSD9700 in the gate line, not in the power path.</b> KSD leads are thin — they only carry the gate
+current (µA). Tripping at 80 °C opens the PWM signal and the heater MOSFET turns off in hardware, without the ESP.
+Mount the KSD on the heater enclosure wall (near the outlet), pressed to the surface.</div>
+<div class="crit"><b>Thermal fuse</b> (one-shot) is in series before the heater — mounted in the main enclosure,
+in the heater duct. It opens the circuit permanently on overheating (blocked duct / airflow loss). Rating 100–125 °C.
+Test with an ohmmeter only (must beep) — do not thermally test it.</div>
+
+<h2>6. Sensor placement</h2>
+<table>
+<tr><th style="width:26%">Sensor</th><th style="width:26%">Location</th><th>Role</th></tr>
+<tr><td><b>KAmodTEM (MCP9801)</b></td><td>annex — separate chamber with air exchange with the printer chamber</td><td><b>control sensor</b> — chamber temperature</td></tr>
+<tr><td><b>DS18B20 #1</b> (GPIO10)</td><td>main enclosure — inside the heater chamber (behind the heater, not touching metal)</td><td>70 °C limit, power derating >66 °C, airflow check</td></tr>
+<tr><td><b>DS18B20 #2</b> (GPIO6)</td><td>outside (ambient)</td><td>read-only (“Enclosure 2 / ext.”)</td></tr>
+</table>
+
+<h2>7. Step-by-step installation</h2>
+<ol>
+<li><b>Print the enclosures.</b> Main enclosure + fan MOSFET pocket: ASA/ABS (hot zone up to ~70 °C). Annex: PETG.</li>
+<li><b>Heater chamber:</b> slide the heater into its holder (perforated face in the airflow), fit the blower (Ø44 hole), route wires through the Ø12 grommet.</li>
+<li><b>Thermal fuse:</b> solder/crimp in series into the heater “+” wire inside the main enclosure. Do not solder closer than 3 cm to its body (soldering heat).</li>
+<li><b>Electronics chamber:</b> screw in the ESP32-C3 Mini, both OneWire modules (each with a 4.7 kΩ resistor to 3V3), Mini560, heater MOSFET module (LR7843). Put the fan MOSFET module (HW-517) in the side pocket to the right of the blower.</li>
+<li><b>Annex</b> (on top): fit the 15 A fuse holder, WAGO, INA226, INA219, KAmodTEM in its own slotted compartment.</li>
+<li><b>12 V wires:</b> 2 mm² for the heater path (WAGO → INA226 → thermal fuse → heater; heater − → LOAD; module − → GND), 0.5 mm² for the blower, 0.25 mm² for signals. Route I²C/OneWire away from the heater wire (min. 2–3 cm).</li>
+<li><b>Gate line:</b> GPIO0 → 330 Ω → KSD9700 (on the heater enclosure wall) → module PWM; 10 kΩ PWM–GND at the module. Blower: GPIO1 → 330 Ω → PWM; 10 kΩ to GND.</li>
+<li><b>Power:</b> Mini560 from WAGO (12 V) → 5 V to ESP. Grounds: PSU, modules, ESP, sensors — one common point.</li>
+<li><b>First flash</b> over USB (COM): <span class="mono">pio run -e esp32c3mini -t upload</span> (CH340 board) or <span class="mono">-e esp32c3</span> (Super Mini USB-CDC). Later updates — OTA.</li>
+<li><b>WiFi setup:</b> first boot without saved network starts AP <b>K2-Komora</b> (password <b>k2heater</b>); open <span class="mono">http://192.168.4.1</span> → Network → enter SSID/password (2.4 GHz), optionally static IP, MQTT, Moonraker host; Save and reboot.</li>
+<li><b>Tests:</b> sensors in Diagnostics (KAmodTEM OK, DS18B20 OK, INA219 OK), fan PWM (255/180/80/0), then connect the heater through the fuse and verify current (INA226).</li>
+</ol>
+
+<h2>8. Firmware features</h2>
+<table>
+<tr><th style="width:24%">Feature</th><th>Description</th></tr>
+<tr><td>Control</td><td>PID (Kp 6.0 / Ki 0.08 / Kd 40), 2 s window, 1.5 °C/min ramp, 0.3 °C deadband, power limit</td></tr>
+<tr><td>Profiles</td><td>PLA 28 °C (OFF), PETG 33 °C (OFF), ABS 50 °C, ASA 52 °C + 6 custom (NVS): setpoint, power, fan min/max, cooldown, max heat time, safety limit</td></tr>
+<tr><td>Blower</td><td>3 s pre-run, airflow while heating (min. 100), 90 s cooldown (per profile), 100 % on alarm</td></tr>
+<tr><td>Safety</td><td>≥60 °C, 5 °C divergence, no rise 10 min, hardware ALERT, no airflow, rise too fast, rise after heater off, heater current fault, supply brown-out, heater chamber over-temp, no airflow detected</td></tr>
+<tr><td>Web UI (PL/EN)</td><td>Dashboard, Control, Logs, Measurements, Network, Diagnostics; light/dark theme; 2 s refresh</td></tr>
+<tr><td>API / MQTT / Klipper</td><td>REST `/api/status`, `/api/set`, `/api/heater`, `/api/fan`, `/api/preset`, `/api/profile`, `/api/log`, `/api/diag`; MQTT HA discovery; `k2_chamber.py`: CHAMBER_ON/OFF/SET/PRESET/WAIT/STATUS, M141/M191</td></tr>
+<tr><td>Moonraker</td><td>reads print state, nozzle/bed temperatures, progress, material (filament_rack); optional auto ON/OFF</td></tr>
+<tr><td>OTA</td><td>ArduinoOTA (port 3232, password <span class="mono">k2chamber</span> — change it) + software rollback after 3 failed boots</td></tr>
+<tr><td>LED</td><td>1 blue &lt;30 °C, 1/2/3 green 30–39/40–47/48–55, 4 orange 56–59, 4 flashing red — alarm</td></tr>
+</table>
+
+<div class="warn"><b>Limitations:</b> the 12 V PTC heater delivers 58–80 W in practice — the chamber typically reaches 45–50 °C
+(52–55 °C with bed assistance). A 60 °C setpoint is not reachable — the firmware detects and reports the real heater limit.</div>
+<div class="crit"><b>Safety:</b> PSU min. 20 A; heater wires 2 mm²; 15 A fuse. Work on 12 V only with power disconnected.
+Never bypass any safety device. The heater uses a low-side switch — its positive terminal stays at +12 V even when PWM is off.</div>
+
+<div class="sub" style="margin-top:6mm">K2-Komora-Heater · firmware 1.0.0 · EN document · 2026-12-16</div>
+</body></html>
