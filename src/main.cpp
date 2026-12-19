@@ -61,6 +61,8 @@ static float tempMcp = NAN, tempDs = NAN, tempCtrl = NAN;
 static bool  mcpOk = false, dsOk = false;
 static bool  heatEnabled = false;
 static float powerPct = 0.0f;
+static float manualPwrPct = -1.0f;   // >=0: stala moc reczna (tryb testowy), <0: PID
+static float slewPwr = 0.0f;         // moc po ograniczeniu narastania (POWER_SLEW_PCT_PER_S)
 static uint8_t fanDuty = 0;
 static bool  alarmTripped = false;
 static uint8_t mcpAddr = 0;
@@ -403,16 +405,33 @@ static void applyHeater(uint32_t now) {
     if (on) lastHeatMs = now;
 }
 
+// PWM dmuchawy zalezny od temperatury komory grzalki: 30 C -> fanMin, 55 C -> fanMax
+static uint8_t fanCurve(uint32_t now) {
+    const uint8_t fmin = FAN_START_PWM;          // min. PWM przy ktorym dmuchawa sie kreci
+    uint8_t fmax = (prof.fanMax >= fmin) ? prof.fanMax : 255;
+    if (fmax < fmin) fmax = fmin;
+    float k = 0.0f;
+    if (!isnan(tempDs)) k = (tempDs - FAN_RAMP_T0) / (FAN_RAMP_T1 - FAN_RAMP_T0);
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.0f) k = 1.0f;
+    return (uint8_t)(fmin + (fmax - fmin) * k + 0.5f);
+}
+
 static void applyFan(uint32_t now) {
     // Nawiew startuje razem z wlaczeniem grzalki (pre-run), nie dopiero z moca.
     const bool heatRequested = !alarmTripped && heatEnabled;
     if (heatRequested) lastHeatMs = now;
 
+    const uint8_t fmin = prof.fanMin ? prof.fanMin : FAN_MIN_RUNNING;
+    const uint8_t fmax = prof.fanMax > fmin ? prof.fanMax : (cfg.fanPwm > fmin ? cfg.fanPwm : fmin);
+
     if (alarmTripped) {
         fanDuty = 255;
-    } else if (heatRequested || (lastHeatMs != 0 && now - lastHeatMs < prof.cooldownSec * 1000UL)) {
-        fanDuty = cfg.fanPwm > prof.fanMin ? cfg.fanPwm : prof.fanMin;
-        if (fanDuty > prof.fanMax && prof.fanMax) fanDuty = prof.fanMax;
+    } else if (heatRequested) {
+        // Grzanie: minimum na starcie, stopniowo wiecej wiatru w miare nagrzewania grzalki
+        fanDuty = fanCurve(now);
+    } else if (lastHeatMs != 0 && now - lastHeatMs < prof.cooldownSec * 1000UL) {
+        fanDuty = 255;                      // wybieg chlodzacy (ten fan kreci sie dopiero od ~240/255)
     } else if (!cfg.fanAuto) {
         fanDuty = cfg.fanPwm;
     } else {
@@ -597,7 +616,8 @@ static void controlTick() {
     const bool alertLow = (digitalRead(PIN_ALERT) == LOW);
     // Rozjazd MCP vs DS tylko w stanie ustalonym (grzalka OFF > 2 min) - podczas
     // grzania komora grzalki jest z natury cieplejsza od otoczenia.
-    const bool steady = !heatEnabled && (lastHeatMs == 0 || now - lastHeatMs > 120000UL);
+    const bool steady = !heatEnabled && now > 600000UL &&
+                        (lastHeatMs == 0 || now - lastHeatMs > 600000UL);
     safety.update(tempMcp, mcpOk, tempDs, dsOk, powerPct,
                   heatEnabled && powerPct > 1.0f && !alarmTripped, alertLow, fanDuty,
                   prof.safetyLimit, steady);
@@ -634,14 +654,15 @@ static void controlTick() {
     if (!heatEnabled) autoHeat = false;
 
     // Komora grzalki (GPIO10): limit temperatury i kontrola przeplywu
+    static uint32_t flowMs = 0;
+    if (!heatEnabled || powerPct < 80.0f || isnan(tempCtrl)) flowMs = 0;
     if (dsOk && !alarmTripped) {
         if (tempDs >= OUTLET_MAX_C) {
             safety.forceFault(FAULT_OUTLET);
             alarmTripped = true;
             logAdd(LOG_ERR, "Komora grzalki %.1f C - przekroczony limit", tempDs);
         } else if (heatEnabled && powerPct >= 80.0f) {
-            static uint32_t flowMs = 0;
-            if (!isnan(tempCtrl) && (tempDs - tempCtrl) < OUTLET_FLOW_MIN_DT) {
+            if ((tempDs - tempCtrl) < OUTLET_FLOW_MIN_DT) {
                 if (flowMs == 0) flowMs = now;
                 else if (now - flowMs > OUTLET_FLOW_MS) {
                     safety.forceFault(FAULT_FAN);
@@ -672,22 +693,35 @@ static void controlTick() {
         inaRead();
 
         if (!alarmTripped) {
+            // Debounce: licznik kolejnych probek (250 ms) spelniajacych warunek alarmu
+            static uint8_t lowVCnt = 0, lowACnt = 0;
+            const bool heaterFull = inaOk && heatEnabled && powerPct >= 90.0f;
+            if (heaterFull && heaterA < HEATER_MIN_A) lowACnt++;
+            else lowACnt = 0;
+            if (inaOk && heatEnabled && supplyV > 1.0f && supplyV < SUPPLY_MIN_V) lowVCnt++;
+            else lowVCnt = 0;
+
             if (inaOk && heaterA > HEATER_MAX_A) {
                 safety.forceFault(FAULT_HEATER);
                 alarmTripped = true;
                 logAdd(LOG_ERR, "Prad grzalki %.1f A - zwarcie/uszkodzony MOSFET", heaterA);
-            } else if (inaOk && heatEnabled && powerPct >= 90.0f && heaterA < HEATER_MIN_A) {
+            } else if (lowACnt >= 8) {
+                lowACnt = 0;
                 safety.forceFault(FAULT_HEATER);
                 alarmTripped = true;
                 logAdd(LOG_ERR, "Brak pradu grzalki przy 100%% mocy (przerwa)");
-            } else if (inaFanOk && heatEnabled && fanDuty >= FAN_MIN_CONFIRM && fanA < FAN_MIN_A) {
+            } else if (inaFanOk && heatEnabled && fanDuty >= 80 && fanA < FAN_MIN_A) {
                 safety.forceFault(FAULT_FAN);
                 alarmTripped = true;
                 logAdd(LOG_ERR, "Dmuchawa nie pobiera pradu (%.3f A)", fanA);
-            } else if (inaOk && heatEnabled && supplyV > 1.0f && supplyV < SUPPLY_MIN_V) {
-                safety.forceFault(FAULT_UNDERVOLT);
-                alarmTripped = true;
-                logAdd(LOG_ERR, "Zapadniecie zasilania: %.1f V", supplyV);
+            } else if (lowVCnt >= 5) {
+                // Napiecie pod obciazeniem ponizej progu: ostrzezenie w logu (nie blokada)
+                lowVCnt = 0;
+                static uint32_t lowVWarn = 0;
+                if (now - lowVWarn > 60000UL) {
+                    lowVWarn = now;
+                    logAdd(LOG_WARN, "Niskie napiecie pod obciazeniem: %.1f V", supplyV);
+                }
             }
         }
     }
@@ -740,38 +774,36 @@ static void controlTick() {
     else if (fanReadySince == 0)   fanReadySince = now;
     const bool prerunDone = fanReadySince && (now - fanReadySince >= FAN_PRERUN_MS);
 
-    // Rampa nastawy (lagodne dochodzenie) - 1,5 C/min
-    static float rampSp = NAN;
-    if (!heatEnabled || alarmTripped) {
-        rampSp = NAN;
-    } else if (isnan(rampSp) || isnan(tempCtrl)) {
-        rampSp = tempCtrl;
-    } else {
-        const float step = RAMP_C_PER_MIN * dt / 60.0f;
-        if (rampSp < cfg.setpoint) {
-            rampSp = min(rampSp + step, cfg.setpoint);
-        } else if (rampSp > cfg.setpoint) {
-            rampSp = max(rampSp - step, cfg.setpoint);
-        }
-    }
-
     if (alarmTripped || !heatEnabled || isnan(tempCtrl)) {
         pid.reset();
         powerPct = 0.0f;
+        slewPwr = 0.0f;
     } else if (!prerunDone) {
         powerPct = 0.0f;                      // czekamy na nawiew
+        slewPwr = 0.0f;
+    } else if (manualPwrPct >= 0.0f) {
+        // Tryb testowy: stala moc reczna (bez PID), limity jak w PID
+        powerPct = manualPwrPct;
+        slewPwr = powerPct;
+        if (powerPct > PID_MAX_DUTY) powerPct = PID_MAX_DUTY;
+        if (powerPct > prof.maxDuty) powerPct = prof.maxDuty;
+        if (derate) powerPct *= 0.5f;
     } else if (tempCtrl > cfg.setpoint + OVERSHOOT_GUARD) {
         pid.reset();
         powerPct = 0.0f;
+        slewPwr = 0.0f;
     } else {
-        pid.setSetpoint(rampSp);
-        if (fabsf(tempCtrl - rampSp) <= PID_DEADBAND) {
-            // martwa strefa - utrzymujemy biezaca moc
-        } else {
-            powerPct = pid.update(tempCtrl, dt);
-        }
-        if (powerPct > PID_MAX_DUTY) powerPct = PID_MAX_DUTY;
-        if (powerPct > prof.maxDuty) powerPct = prof.maxDuty;
+        // PID bezposrednio na nastawie; moc narasta lagodnie (POWER_SLEW_PCT_PER_S),
+        // a spada natychmiast gdy PID tego chce
+        pid.setSetpoint(cfg.setpoint);
+        float target = powerPct;
+        if (fabsf(tempCtrl - cfg.setpoint) > PID_DEADBAND)
+            target = pid.update(tempCtrl, dt);
+        if (target > PID_MAX_DUTY) target = PID_MAX_DUTY;
+        if (target > prof.maxDuty) target = prof.maxDuty;
+        if (target > slewPwr) slewPwr = min(target, slewPwr + POWER_SLEW_PCT_PER_S * dt);
+        else                  slewPwr = target;
+        powerPct = slewPwr;
         if (derate) powerPct *= 0.5f;
     }
 
@@ -797,7 +829,7 @@ static String statusJson() {
              "\"profile\":\"%s\",\"maxDuty\":%u,\"safetyLimit\":%.0f,"
              "\"inaOk\":%d,\"inaFanOk\":%d,\"watt\":%.1f,\"ampH\":%.2f,\"ampF\":%.3f,\"volt\":%.1f,\"voltF\":%.1f,"
              "\"tempOut\":%.1f,\"outOk\":%d,\"dsCount\":%u,\"outletIdx\":%d,"
-             "\"moon\":%d,\"mNoz\":%.1f,\"mBed\":%.1f,\"mProg\":%d,\"mState\":\"%s\",\"mMat\":\"%s\"}",
+             "\"manualPwr\":%.0f,\"moon\":%d,\"mNoz\":%.1f,\"mBed\":%.1f,\"mProg\":%d,\"mState\":\"%s\",\"mMat\":\"%s\"}",
              jnum(tempCtrl), jnum(tempMcp), jnum(tempDs),
              (mcpOk || dsOk) ? 1 : 0, mcpOk ? 1 : 0, dsOk ? 1 : 0,
              cfg.setpoint, (alarmTripped || !heatEnabled) ? 0 : (powerPct > 0.5f ? 1 : 0),
@@ -810,6 +842,7 @@ static String statusJson() {
              prof.safetyLimit, inaOk ? 1 : 0, inaFanOk ? 1 : 0, heaterW, heaterA, fanA, supplyV, fanV,
              jnum(tempOut), outOk ? 1 : 0, (unsigned)(dsCount + dsCh.getDeviceCount()),
              0,
+             manualPwrPct < 0.0f ? -1.0f : manualPwrPct,
              (moonOk && (millis() - moonLastMs) < 15000UL) ? 1 : 0,
              jnum(moonNozzle), jnum(moonBed), (int)(moonProg + 0.5f), moonState,
              moonMatName((const char*)moonMat));
@@ -824,6 +857,7 @@ static void handleSet() {
     if (t < TEMP_MIN) t = TEMP_MIN;
     if (t > TEMP_MAX) t = TEMP_MAX;
     cfg.setpoint = t;
+    manualPwrPct = -1.0f;
     pid.reset();
     settingsSave();
     server.send(200, "application/json", "{\"ok\":1,\"set\":" + String(t, 1) + "}");
@@ -841,8 +875,18 @@ static void handleHeater() {
         return;
     }
     heatEnabled = on;
-    if (!on) pid.reset();
-    else heatStartMs = millis();
+    if (!on) {
+        pid.reset();
+        manualPwrPct = -1.0f;
+    } else {
+        heatStartMs = millis();
+        // Tryb testowy: /api/heater?on=1&pwr=100 -> stala moc reczna (pomin PID i rampe)
+        if (server.hasArg("pwr")) {
+            manualPwrPct = constrain(server.arg("pwr").toFloat(), 0.0f, 100.0f);
+        } else {
+            manualPwrPct = -1.0f;
+        }
+    }
     server.send(200, "application/json", on ? "{\"ok\":1,\"on\":1}" : "{\"ok\":1,\"on\":0}");
     mqttPublishState();
 }
@@ -873,6 +917,7 @@ static void handleReset() {
     alarmTripped = false;
     pid.reset();
     heatEnabled = false;
+    manualPwrPct = -1.0f;
     server.send(200, "application/json", "{\"ok\":1,\"alarm\":0}");
 }
 
@@ -1142,6 +1187,7 @@ static bool presetApply(String name, const char** err) {
     cfg.setpoint = prof.temp;
     cfg.fanPwm = prof.fanMax ? prof.fanMax : prof.fanMin;
     cfg.fanAuto = true;
+    manualPwrPct = -1.0f;
     pid.reset();
     settingsSave();
     profileSaveActive();
@@ -1591,6 +1637,9 @@ void setup() {
     Serial.printf("PWM: grzalka %u Hz, dmuchawa %u Hz\n",
                   (unsigned)freqHeater, (unsigned)freqFan);
     firmwareGuard();
+
+    Serial.begin(115200);
+    Serial.printf("\n[%s] K2-Komora-Heater FW %s\n", BOARD_LABEL, FW_VERSION);
 
     leds.begin();
     leds.clear();

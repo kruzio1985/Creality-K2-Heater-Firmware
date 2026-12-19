@@ -22,12 +22,17 @@ makra Klippera, odczyt Moonrakera. Bez chmury, bez konta.
 | ASA | 52 °C | ON |
 
   Plus do 6 profili własnych definiowanych w WWW / API.
-- **Dmuchawa**: 25 kHz PWM, pre-run 3 s przed grzałką, minimum 100/255 przy grzaniu,
-  wybieg 90 s (profil), 100 % przy alarmie.
+- **Dmuchawa**: PWM 1 kHz (przy 25 kHz 2-przewodowa dmuchawa filtruje PWM i zawsze chodzi 100 %),
+  start od 240/255 (`FAN_START_PWM`), obroty wg temperatury komory grzałki (30 °C → 240,
+  55 °C → 255), pre-run przed grzałką, wybieg 90 s (255), 100 % przy alarmie.
+- **PID**: okno czasowo-proporcjonalne 2 s, narastanie mocy 5 %/s (`POWER_SLEW_PCT_PER_S`),
+  spadek natychmiast, martwa strefa 0,3 °C. **Tryb testowy**: `POST /api/heater?on=1&pwr=NN`
+  (stała moc 0–100 %, bez PID; karta „Moc ręczna" w WWW).
 - **Zabezpieczenia**: ≥ 60 °C (blokada do resetu), rozjazd czujników > 5 °C, brak wzrostu
   temperatury w 10 min, ALERT sprzętowy z MCP9801, brak nawiewu, zbyt szybki wzrost (> 3 °C/min),
-  wzrost po wyłączeniu grzałki, błąd prądu grzałki (INA226 < 0,3 A / > 13 A), zapadnięcie
-  zasilania (< 10,5 V), za gorąca komora grzałki (≥ 70 °C, redukcja > 66 °C), brak przepływu.
+  wzrost po wyłączeniu grzałki, błąd prądu grzałki (INA226 < 0,3 A / > 13 A), niskie napięcie
+  zasilania (< 10,5 V — ostrzeżenie w logu), za gorąca komora grzałki (≥ 70 °C, redukcja > 66 °C),
+  brak przepływu.
 - **Watchdog 20 s**, start po resecie zawsze z grzałką OFF, **rollback OTA** po 3 nieudanych startach.
 - **Pomiar prądu i napięcia**: INA226 (0x40, bocznik 2 mΩ — grzałka + zasilacz) i INA219
   (0x41 — dmuchawa).
@@ -204,8 +209,9 @@ use at your own risk.*
 ## English summary
 
 K2 chamber heater controller (Creality K2, ABS/ASA): ESP32-C3 Mini, 12 V PTC heater via LR7843
-low-side MOSFET, 5015 blower via HW-517 (25 kHz PWM, 3 s pre-run, 90 s cooldown), PID with 2 s
-time-proportional window, KAmodTEM (MCP9801) control sensor, 2× DS18B20 (heater chamber + outside),
+low-side MOSFET, 5015 blower via HW-517 (1 kHz PWM, 240–255 speed curve by heater-chamber
+temperature, pre-run, 90 s cooldown), PID with 2 s time-proportional window and 5 %/s slew,
+manual test power API, KAmodTEM (MCP9801) control sensor, 2× DS18B20 (heater chamber + outside),
 INA226 (heater/supply) + INA219 (fan), WS2812B status LED, OTA with rollback, MQTT/Home Assistant,
 Klipper module (`CHAMBER_ON/OFF/SET/PRESET/WAIT/STATUS`, M141/M191), optional Moonraker polling.
 Web UI with Polish/English switch. See `docs/installation-guide-EN.pdf` for the full build guide.

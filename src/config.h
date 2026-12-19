@@ -37,7 +37,7 @@
 #define HEATER_PWM_FREQ 1000      // 50 Hz @8 bit jest nieosiagalne na C3 (LEDC div)
 #define HEATER_PWM_RES  10
 #define HEATER_DUTY_MAX 1023
-#define FAN_PWM_FREQ    25000
+#define FAN_PWM_FREQ    1000     // 2-przewodowa dmuchawa: 25 kHz filtrowal wewn. kondensator (fan zawsze 100%); 1 kHz dziala
 #define FAN_PWM_RES     8
 #define HEATER_WINDOW_MS 2000UL   // okno czasowo-proporcjonalne
 // --- Nastawy domyslne -------------------------------------------------------
@@ -55,11 +55,15 @@
 #define PID_KD 40.0f
 #define PID_MAX_DUTY  100.0f   // limit mocy grzalki [%] - np. 80 dla slabszego zasilacza
 #define RAMP_C_PER_MIN 1.5f    // ograniczenie szybkosci narastania nastawy
+#define POWER_SLEW_PCT_PER_S 5.0f  // narastanie mocy grzalki 0->100% w 20 s (spadek natychmiast)
+#define FAN_RAMP_T0     30.0f  // komora grzalki: fanMin
+#define FAN_RAMP_T1     55.0f  // komora grzalki: fanMax
 #define PID_DEADBAND   0.3f    // martwa strefa - brak "pompowania" przy nastawie
 
 // --- Dmuchawa ---------------------------------------------------------------
 #define FAN_PRERUN_MS   3000UL   // nawiew musi dzialac tyle przed grzaniem
-#define FAN_MIN_CONFIRM 100      // min. PWM potwierdzajacy nawiew
+#define FAN_MIN_CONFIRM 10       // min. PWM potwierdzajacy nawiew
+#define FAN_START_PWM   240      // min. PWM przy ktorym 2-przewodowa dmuchawa faktycznie sie kreci (test: 240/255)
 
 // --- Safety -----------------------------------------------------------------
 #define SAFETY_MAX_TEMP      60.0f
@@ -81,7 +85,7 @@
 
 // --- INA226 (0x40): grzalka + napiecie zasilacza, bocznik R002 = 2 mOhm ------
 #define INA226_ADDR       0x40
-#define INA226_SHUNT      0.002f  // R002 na plytce modulu (do +-41 A)
+#define INA226_SHUNT      0.002f  // R002 na plytce modulu (odczyt zgadza sie z cegami: 6,88 vs 6,7 A)
 // --- INA219 (0x41, A0=VS): dmuchawa, wbudowany bocznik 0.1 Ohm (do +-3,2 A) -
 #define INA219_ADDR       0x41
 #define INA219_SHUNT      0.100f
